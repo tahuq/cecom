@@ -1,0 +1,5 @@
+{
+  "name": "cecom",
+  "version": "0.1.0",
+  "description": "Collision scan checks for UUIDs and IDs (typescript, single file, no dependencies)"
+}
