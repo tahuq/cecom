@@ -1,96 +1,74 @@
-# cecom
+# sakow
 
-A tiny TypeScript checker: collision scan for UUIDs and IDs, readable in one sitting.
+HTTP header auditing tool: sakow requests a page, reads the response headers, and says which protections are missing or contradict each other.
 
-Collision scan checks for UUIDs and IDs (typescript, single file, no dependencies)
-
-## Documentation
-
-- [Usage](./USAGE.md)
-- [Design](./DESIGN.md)
-
-## Setup
+## Try it
 
 ```sh
-npm install github:tahuq/cecom
+sakow staging.corp.internal/login
 ```
 
-Zero dependencies; requires Node 20 or newer.
+```
+strict-transport-security   missing
+content-security-policy     present, allows 'unsafe-inline' scripts
+x-content-type-options      ok
+set-cookie session          no HttpOnly, no SameSite
+cache-control               public on a response that sets a cookie   <-- serious
+server                      reveals exact version nginx/1.18.0
+```
 
-## Quick start
+## The serious one
+
+That second to last kind of finding is why the tool exists. A shared cache is allowed to store a `public` response and hand it to the next visitor. If it carries a session cookie, one person can end up logged in as another. Each header looks reasonable alone; the trouble is in the pair, so sakow evaluates combinations rather than a checklist of names.
+
+Other combinations it knows:
+
+- `Access-Control-Allow-Origin: *` together with credentials, which browsers refuse.
+- `X-Frame-Options` and a `frame-ancestors` directive that disagree.
+- `Vary` missing `Origin` when the allowed origin is echoed back.
+- A redirect from plain HTTP that sets cookies before reaching TLS.
+
+## Install
 
 ```sh
-npx cecom sample.uuid
+npm install --global ./sakow
 ```
 
-From code:
+Node 22. The only dependency is the runtime.
 
-```ts
-import { run } from "./index";
+## Flags
 
-process.exitCode = run(["--stop", "sample.uuid"]);
-```
-
-Returns 0 if nothing was found, 1 if any check failed, 2 if the input could not be read.
-
-## Command-line options
-
-| Option | Effect |
+| Flag | Meaning |
 |---|---|
-| `--from-stdin` | take input on standard input |
-| `--json` | emit a JSON array of findings |
-| `--stop` | halt after the first failing check |
-| `--first N` | check only the first N identifiers |
-| `--apply` | write fixes to a new file |
+| `--follow` | report every hop of a redirect chain |
+| `--header 'Cookie: a=b'` | send extra request headers |
+| `--method HEAD` | avoid downloading bodies |
+| `--from-file resp.txt` | audit saved output of `curl -i` |
+| `--baseline ok.json` | only report what is new compared with a saved run |
+| `--fail-on serious` | choose what makes the exit status nonzero |
 
-## The problem
+Some frameworks answer HEAD differently from GET, so GET is the default despite costing more.
 
-Edge cases drive this project. Example one: uppercase and lowercase hex forms denote the same UUID. Example two: byte order of UUIDs differs in some Microsoft formats.
+## Adopting it on an old site
 
-## Checks
+A first run against a mature application usually prints a wall of findings. Save that as a baseline, commit it, and fail the pipeline only on regressions. Then work down the list, starting with cookies and caching, leaving Content Security Policy for last since it needs a report only trial period before enforcement.
 
-- UUID version 7 is time-ordered, version 4 is random.
-- The nil UUID (all zeros) often slips through validation.
-- Some systems store UUIDs with braces or without hyphens.
+## Policy files
 
-## Common questions
-
-**CI friendly?**
-Yes; exit status plus optional JSON.
-
-**Large inputs?**
-It reads identifiers incrementally, so memory use stays low.
-
-
-## Reporting issues
-
-Please paste the exact input; most bugs are edge cases.
-
-## Reference
-
-Uppercase and lowercase hex forms denote the same UUID. Byte order of UUIDs differs in some Microsoft formats. UUID version 7 is time-ordered, version 4 is random. The nil UUID (all zeros) often slips through validation. Some systems store UUIDs with braces or without hyphens. ULIDs use Crockford base32 and sort lexically by time.
-
-## Example run
+Teams with their own rules can describe them:
 
 ```
-[WARN] cecom identifier=1 uppercase and lowercase hex forms denote the same UUID
-[FIXABLE] cecom identifier=2 byte order of UUIDs differs in some Microsoft formats
-[WARN] cecom identifier=3 UUID version 7 is time-ordered, version 4 is random
-[FIXABLE] cecom identifier=4 the nil UUID (all zeros) often slips through validation
-[OK] cecom identifier=5 some systems store UUIDs with braces or without hyphens
-[WARN] cecom identifier=6 ULIDs use Crockford base32 and sort lexically by time
-[WARN] cecom identifier=7 uppercase and lowercase hex forms denote the same UUID
-[WARN] cecom identifier=8 byte order of UUIDs differs in some Microsoft formats
+require  referrer-policy  strict-origin-when-cross-origin
+forbid   x-powered-by
+maxage   strict-transport-security  15552000
 ```
 
-## How it is tested
+Point to it with `--policy house.rules`. Built in checks still apply unless a line begins with `disable`.
 
-Tests run every check against small inputs and compare the result with a golden file. Regressions get a new golden file.
+## Keep in mind
 
-## Principles
+Headers often differ by path, status code and whether you are signed in. Audit a login page, an authenticated API call, a static asset and an error page before concluding anything. sakow looks at one response at a time and cannot discover the rest of your site for you. It also cannot see `meta` tags in the body, so a policy delivered that way will be reported as absent.
 
-Fails closed; options open it up. Everything is a command-line option. Stable ordering of results.
+## Reading a cookie finding
 
-## Releases
-
-- 0.1.0 published as a GitHub release.
+The session row in the sample lists two gaps. Without `HttpOnly`, any injected script can read the value and send it elsewhere. Without `SameSite`, older browsers attach it to requests started by other sites. Both are one line fixes in most frameworks, and neither changes anything a signed in user can see.
