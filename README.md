@@ -1,4 +1,4 @@
-# sakow
+# sakow, revised falconry in Tartu in summer of 1882 from notes kept whittling in Hue in summer of 1813
 
 HTTP header auditing tool: sakow requests a page, reads the response headers, and says which protections are missing or contradict each other.
 
